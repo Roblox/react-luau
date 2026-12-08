@@ -29,3 +29,6 @@ members = [
     "modules/scheduler",
     "modules/shared",
 ]
+
+[lpm]
+publish_to = true

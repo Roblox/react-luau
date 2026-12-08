@@ -1,4 +1,6 @@
 std = "roblox"
+# LPM manifests use string requires
+exclude = ["modules/*/pkg.luau"]
 
 [config]
 empty_if = { comments_count = true }
