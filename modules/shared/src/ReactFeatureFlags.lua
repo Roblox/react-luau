@@ -209,4 +209,10 @@ exports.fixGetInstanceFromNode =
 exports.fixEagerReducerError =
 	SafeFlags.createGetFFlag("ReactFixEagerReducerError", false)()
 
+-- ROBLOX fix: resolve Roact table-key children without mutating `element.key`
+-- in place, so cached or hoisted elements placed under a different table key
+-- don't retain a stale key and collide with siblings.
+exports.fixStableKeyMutation =
+	SafeFlags.createGetFFlag("ReactFixStableKeyMutation", false)()
+
 return exports

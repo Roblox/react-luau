@@ -706,14 +706,18 @@ end
 local function createFiberFromElement(
 	element: ReactElement,
 	mode: TypeOfMode,
-	lanes: Lanes
+	lanes: Lanes,
+	-- ROBLOX deviation: optional key override so Roact table keys don't mutate element.key
+	keyOverride: RoactStableKey?
 ): Fiber
 	local owner = nil
 	if __DEV__ then
 		owner = element._owner
 	end
 	local type = element.type
-	local key = element.key
+	local key = if ReactFeatureFlags.fixStableKeyMutation and keyOverride ~= nil
+		then keyOverride
+		else element.key
 	local pendingProps = element.props
 	local fiber = createFiberFromTypeAndProps(
 		type,
@@ -976,11 +980,16 @@ end
 local function createFiberFromPortal(
 	portal: ReactPortal,
 	mode: TypeOfMode,
-	lanes: Lanes
+	lanes: Lanes,
+	-- ROBLOX deviation: optional key override so Roact table keys don't mutate portal.key
+	keyOverride: RoactStableKey?
 ): Fiber
 	local pendingProps = if portal.children ~= nil then portal.children else {}
+	local key = if ReactFeatureFlags.fixStableKeyMutation and keyOverride ~= nil
+		then keyOverride
+		else portal.key
 	-- ROBLOX deviation START: we pass in all needed values so the table creation+field assignment is a one-shot
-	local fiber = createFiber(HostPortal, pendingProps, portal.key, mode, nil, nil, {
+	local fiber = createFiber(HostPortal, pendingProps, key, mode, nil, nil, {
 		containerInfo = portal.containerInfo,
 		pendingChildren = nil, -- Used by persistent updates
 		implementation = portal.implementation,

@@ -488,7 +488,9 @@ local function ChildReconciler(shouldTrackSideEffects)
 		returnFiber: Fiber,
 		current: Fiber | nil,
 		element: ReactElement,
-		lanes: Lanes
+		lanes: Lanes,
+		-- ROBLOX deviation: optional key override so Roact table keys don't mutate element.key
+		keyOverride: RoactStableKey?
 	): Fiber
 		if current ~= nil then
 			if
@@ -537,7 +539,8 @@ local function ChildReconciler(shouldTrackSideEffects)
 			end
 		end
 		-- Insert
-		local created = createFiberFromElement(element, returnFiber.mode, lanes)
+		local created =
+			createFiberFromElement(element, returnFiber.mode, lanes, keyOverride)
 		created.ref = coerceRef(returnFiber, current, element)
 		created.return_ = returnFiber
 		return created
@@ -547,7 +550,9 @@ local function ChildReconciler(shouldTrackSideEffects)
 		returnFiber: Fiber,
 		current: Fiber | nil,
 		portal: ReactPortal,
-		lanes: Lanes
+		lanes: Lanes,
+		-- ROBLOX deviation: optional key override so Roact table keys don't mutate portal.key
+		keyOverride: RoactStableKey?
 	): Fiber
 		-- ROBLOX FIXME: type narrowing.
 		if
@@ -557,7 +562,8 @@ local function ChildReconciler(shouldTrackSideEffects)
 			or (current :: Fiber).stateNode.implementation ~= portal.implementation
 		then
 			-- Insert
-			local created = createFiberFromPortal(portal, returnFiber.mode, lanes)
+			local created =
+				createFiberFromPortal(portal, returnFiber.mode, lanes, keyOverride)
 			created.return_ = returnFiber
 			return created
 		else
@@ -614,6 +620,20 @@ local function ChildReconciler(shouldTrackSideEffects)
 		end
 	end
 
+	local function resolveStableKey(tableKey: any?, newChild: Object): RoactStableKey?
+		local existingKey = newChild.key
+		if existingKey ~= nil then
+			return existingKey
+		end
+		local typeOfTableKey = type(tableKey)
+		if typeOfTableKey == "string" or typeOfTableKey == "number" then
+			return tableKey
+		elseif typeOfTableKey == "table" then
+			return tostring(tableKey)
+		end
+		return nil
+	end
+
 	local function createChild(
 		returnFiber: Fiber,
 		newChild: any,
@@ -631,27 +651,61 @@ local function ChildReconciler(shouldTrackSideEffects)
 
 		-- ROBLOX performance: hoist more common ROblox case (non-string/number) first to reduce cmp in hot path
 		if typeOfNewChild == "table" then
-			-- ROBLOX deviation: Roact stable keys - forward children table key to
-			-- child if applicable
-			assignStableKey(tableKey, newChild)
 			-- ROBLOX performance: avoid repeated indexing to $$typeof
 			local newChildTypeof = newChild["$$typeof"]
-			if newChildTypeof == REACT_ELEMENT_TYPE then
-				local created = createFiberFromElement(newChild, returnFiber.mode, lanes)
-				created.ref = coerceRef(returnFiber, nil, newChild)
-				created.return_ = returnFiber
-				return created
-			elseif newChildTypeof == REACT_PORTAL_TYPE then
-				local created = createFiberFromPortal(newChild, returnFiber.mode, lanes)
-				created.return_ = returnFiber
-				return created
-			elseif newChildTypeof == REACT_LAZY_TYPE then
-				if enableLazyElements then
-					local payload = newChild._payload
-					local init = newChild._init
-					-- ROBLOX deviation: Roact stable keys - Since the table key was
-					-- already applied to `newChild` above, we don't need to pass it along
-					return createChild(returnFiber, init(payload), lanes)
+			if ReactFeatureFlags.fixStableKeyMutation then
+				if newChildTypeof == REACT_ELEMENT_TYPE then
+					local resolvedKey = resolveStableKey(tableKey, newChild)
+					local created = createFiberFromElement(
+						newChild,
+						returnFiber.mode,
+						lanes,
+						resolvedKey
+					)
+					created.ref = coerceRef(returnFiber, nil, newChild)
+					created.return_ = returnFiber
+					return created
+				elseif newChildTypeof == REACT_PORTAL_TYPE then
+					local resolvedKey = resolveStableKey(tableKey, newChild)
+					local created = createFiberFromPortal(
+						newChild,
+						returnFiber.mode,
+						lanes,
+						resolvedKey
+					)
+					created.return_ = returnFiber
+					return created
+				elseif newChildTypeof == REACT_LAZY_TYPE then
+					if enableLazyElements then
+						local payload = newChild._payload
+						local init = newChild._init
+						local resolvedKey = resolveStableKey(tableKey, newChild)
+						return createChild(returnFiber, init(payload), lanes, resolvedKey)
+					end
+				end
+			else
+				-- ROBLOX deviation: Roact stable keys - forward children table key to
+				-- child if applicable
+				assignStableKey(tableKey, newChild)
+				if newChildTypeof == REACT_ELEMENT_TYPE then
+					local created =
+						createFiberFromElement(newChild, returnFiber.mode, lanes)
+					created.ref = coerceRef(returnFiber, nil, newChild)
+					created.return_ = returnFiber
+					return created
+				elseif newChildTypeof == REACT_PORTAL_TYPE then
+					local created =
+						createFiberFromPortal(newChild, returnFiber.mode, lanes)
+					created.return_ = returnFiber
+					return created
+				elseif newChildTypeof == REACT_LAZY_TYPE then
+					if enableLazyElements then
+						local payload = newChild._payload
+						local init = newChild._init
+						-- ROBLOX deviation: Roact stable keys - Since the table key was
+						-- already applied to `newChild` above, we don't need to pass it along
+						return createChild(returnFiber, init(payload), lanes)
+					end
 				end
 			end
 
@@ -705,39 +759,91 @@ local function ChildReconciler(shouldTrackSideEffects)
 		local typeOfNewChild = type(newChild)
 
 		if typeOfNewChild == "table" then
-			-- ROBLOX deviation: Roact stable keys - forward children table key to
-			-- child if applicable
-			assignStableKey(tableKey, newChild)
 			-- ROBLOX performance: avoid repeated indexing to $$typeof
 			local newChildTypeof = newChild["$$typeof"]
-			if newChildTypeof == REACT_ELEMENT_TYPE then
-				if newChild.key == key then
-					if newChild.type == REACT_FRAGMENT_TYPE then
-						return updateFragment(
+			if ReactFeatureFlags.fixStableKeyMutation then
+				if newChildTypeof == REACT_ELEMENT_TYPE then
+					local resolvedKey = resolveStableKey(tableKey, newChild)
+					if resolvedKey == key then
+						if newChild.type == REACT_FRAGMENT_TYPE then
+							return updateFragment(
+								returnFiber,
+								oldFiber,
+								newChild.props.children,
+								lanes,
+								key :: string?
+							)
+						end
+						return updateElement(
 							returnFiber,
 							oldFiber,
-							newChild.props.children,
+							newChild,
 							lanes,
-							key :: string?
+							resolvedKey
+						)
+					else
+						return nil
+					end
+				elseif newChildTypeof == REACT_PORTAL_TYPE then
+					local resolvedKey = resolveStableKey(tableKey, newChild)
+					if resolvedKey == key then
+						return updatePortal(
+							returnFiber,
+							oldFiber,
+							newChild,
+							lanes,
+							resolvedKey
+						)
+					else
+						return nil
+					end
+				elseif newChildTypeof == REACT_LAZY_TYPE then
+					if enableLazyElements then
+						local payload = newChild._payload
+						local init = newChild._init
+						local resolvedKey = resolveStableKey(tableKey, newChild)
+						return updateSlot(
+							returnFiber,
+							oldFiber,
+							init(payload),
+							lanes,
+							resolvedKey
 						)
 					end
-					return updateElement(returnFiber, oldFiber, newChild, lanes)
-				else
-					return nil
 				end
-			elseif newChildTypeof == REACT_PORTAL_TYPE then
-				if newChild.key == key then
-					return updatePortal(returnFiber, oldFiber, newChild, lanes)
-				else
-					return nil
-				end
-			elseif newChildTypeof == REACT_LAZY_TYPE then
-				if enableLazyElements then
-					local payload = newChild._payload
-					local init = newChild._init
-					-- ROBLOX deviation: Roact stable keys - Since the table key was
-					-- already applied to `newChild` above, we don't need to pass it along
-					return updateSlot(returnFiber, oldFiber, init(payload), lanes)
+			else
+				-- ROBLOX deviation: Roact stable keys - forward children table key to
+				-- child if applicable
+				assignStableKey(tableKey, newChild)
+				if newChildTypeof == REACT_ELEMENT_TYPE then
+					if newChild.key == key then
+						if newChild.type == REACT_FRAGMENT_TYPE then
+							return updateFragment(
+								returnFiber,
+								oldFiber,
+								newChild.props.children,
+								lanes,
+								key :: string?
+							)
+						end
+						return updateElement(returnFiber, oldFiber, newChild, lanes)
+					else
+						return nil
+					end
+				elseif newChildTypeof == REACT_PORTAL_TYPE then
+					if newChild.key == key then
+						return updatePortal(returnFiber, oldFiber, newChild, lanes)
+					else
+						return nil
+					end
+				elseif newChildTypeof == REACT_LAZY_TYPE then
+					if enableLazyElements then
+						local payload = newChild._payload
+						local init = newChild._init
+						-- ROBLOX deviation: Roact stable keys - Since the table key was
+						-- already applied to `newChild` above, we don't need to pass it along
+						return updateSlot(returnFiber, oldFiber, init(payload), lanes)
+					end
 				end
 			end
 
@@ -791,50 +897,107 @@ local function ChildReconciler(shouldTrackSideEffects)
 		local typeOfNewChild = type(newChild)
 
 		if typeOfNewChild == "table" then
-			-- ROBLOX deviation: Roact stable keys - forward children table key to
-			-- child if applicable
-			assignStableKey(tableKey, newChild)
-			local existingChildrenKey
+			local existingChildrenKey: RoactStableKey
 			-- ROBLOX performance: avoid repeated indexing to $$typeof
 			local newChildTypeof = newChild["$$typeof"]
-			if newChildTypeof == REACT_ELEMENT_TYPE then
-				if newChild.key == nil then
-					existingChildrenKey = newIdx
-				else
-					existingChildrenKey = newChild.key
-				end
-				local matchedFiber = existingChildren[existingChildrenKey]
-				if newChild.type == REACT_FRAGMENT_TYPE then
-					return updateFragment(
+			if ReactFeatureFlags.fixStableKeyMutation then
+				if newChildTypeof == REACT_ELEMENT_TYPE then
+					local resolvedKey = resolveStableKey(tableKey, newChild)
+					if resolvedKey == nil then
+						existingChildrenKey = newIdx
+					else
+						existingChildrenKey = resolvedKey
+					end
+					local matchedFiber = existingChildren[existingChildrenKey]
+					if newChild.type == REACT_FRAGMENT_TYPE then
+						return updateFragment(
+							returnFiber,
+							matchedFiber,
+							newChild.props.children,
+							lanes,
+							resolvedKey :: string?
+						)
+					end
+					return updateElement(
 						returnFiber,
 						matchedFiber,
-						newChild.props.children,
+						newChild,
 						lanes,
-						newChild.key
+						resolvedKey
 					)
-				end
-				return updateElement(returnFiber, matchedFiber, newChild, lanes)
-			elseif newChildTypeof == REACT_PORTAL_TYPE then
-				if newChild.key == nil then
-					existingChildrenKey = newIdx
-				else
-					existingChildrenKey = newChild.key
-				end
-				local matchedFiber = existingChildren[existingChildrenKey]
-				return updatePortal(returnFiber, matchedFiber, newChild, lanes)
-			elseif newChildTypeof == REACT_LAZY_TYPE then
-				if enableLazyElements then
-					local payload = newChild._payload
-					local init = newChild._init
-					-- ROBLOX deviation: Roact stable keys - Since the table key was
-					-- already applied to `newChild` above, we don't need to pass it along
-					return updateFromMap(
-						existingChildren,
+				elseif newChildTypeof == REACT_PORTAL_TYPE then
+					local resolvedKey = resolveStableKey(tableKey, newChild)
+					if resolvedKey == nil then
+						existingChildrenKey = newIdx
+					else
+						existingChildrenKey = resolvedKey
+					end
+					local matchedFiber = existingChildren[existingChildrenKey]
+					return updatePortal(
 						returnFiber,
-						newIdx,
-						init(payload),
-						lanes
+						matchedFiber,
+						newChild,
+						lanes,
+						resolvedKey
 					)
+				elseif newChildTypeof == REACT_LAZY_TYPE then
+					if enableLazyElements then
+						local payload = newChild._payload
+						local init = newChild._init
+						local resolvedKey = resolveStableKey(tableKey, newChild)
+						return updateFromMap(
+							existingChildren,
+							returnFiber,
+							newIdx,
+							init(payload),
+							lanes,
+							resolvedKey
+						)
+					end
+				end
+			else
+				-- ROBLOX deviation: Roact stable keys - forward children table key to
+				-- child if applicable
+				assignStableKey(tableKey, newChild)
+				if newChildTypeof == REACT_ELEMENT_TYPE then
+					if newChild.key == nil then
+						existingChildrenKey = newIdx
+					else
+						existingChildrenKey = newChild.key
+					end
+					local matchedFiber = existingChildren[existingChildrenKey]
+					if newChild.type == REACT_FRAGMENT_TYPE then
+						return updateFragment(
+							returnFiber,
+							matchedFiber,
+							newChild.props.children,
+							lanes,
+							newChild.key
+						)
+					end
+					return updateElement(returnFiber, matchedFiber, newChild, lanes)
+				elseif newChildTypeof == REACT_PORTAL_TYPE then
+					if newChild.key == nil then
+						existingChildrenKey = newIdx
+					else
+						existingChildrenKey = newChild.key
+					end
+					local matchedFiber = existingChildren[existingChildrenKey]
+					return updatePortal(returnFiber, matchedFiber, newChild, lanes)
+				elseif newChildTypeof == REACT_LAZY_TYPE then
+					if enableLazyElements then
+						local payload = newChild._payload
+						local init = newChild._init
+						-- ROBLOX deviation: Roact stable keys - Since the table key was
+						-- already applied to `newChild` above, we don't need to pass it along
+						return updateFromMap(
+							existingChildren,
+							returnFiber,
+							newIdx,
+							init(payload),
+							lanes
+						)
+					end
 				end
 			end
 
