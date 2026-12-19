@@ -792,6 +792,22 @@ local updateLegacyHiddenComponent = updateOffscreenComponent
 
 function updateFragment(current: Fiber | nil, workInProgress: Fiber, renderLanes: Lanes)
 	local nextChildren = workInProgress.pendingProps
+	if ReactFeatureFlags.fixStableKeyMutation and type(nextChildren) == "table" then
+		-- ROBLOX fix: plain non-element tables fall through to implicit Fragments;
+		-- guard against cyclic tables so bad data throws immediately instead of
+		-- recursing forever.
+		local ancestor: Fiber? = workInProgress.return_
+		while ancestor ~= nil and (ancestor :: Fiber).tag == Fragment do
+			if rawequal((ancestor :: Fiber).pendingProps, nextChildren) then
+				error(
+					LuauPolyfill.Error.new(
+						"Objects are not valid as a React child: found a circular table reference while reconciling children."
+					)
+				)
+			end
+			ancestor = (ancestor :: Fiber).return_
+		end
+	end
 	reconcileChildren(current, workInProgress, nextChildren, renderLanes)
 	return workInProgress.child
 end

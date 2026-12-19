@@ -159,4 +159,93 @@ describe("ReactFixStableKeyMutation", function()
 		jestExpect((nested :: any).key).toBeNil()
 		jestExpect(#ReactNoop.getChildren()[1].children).toBe(2)
 	end)
+
+	it("throws instead of looping forever on a frozen cyclic table child", function()
+		local badItem: any = {}
+		badItem.self = badItem
+		table.freeze(badItem)
+
+		jestExpect(function()
+			ReactNoop.render(React.createElement("div", nil, {
+				Item = badItem,
+			}))
+			Scheduler.unstable_flushAllWithoutAsserting()
+		end).toThrow("circular table reference")
+	end)
+
+	it(
+		"throws instead of looping forever on a mutable indirect cyclic table child",
+		function()
+			local a: any = {}
+			local b: any = { parent = a }
+			a.child = b
+
+			jestExpect(function()
+				ReactNoop.render(React.createElement("div", nil, {
+					Item = a,
+				}))
+				Scheduler.unstable_flushAllWithoutAsserting()
+			end).toThrow("circular table reference")
+		end
+	)
+
+	it(
+		"throws instead of looping forever when an update introduces a cyclic table child",
+		function()
+			ReactNoop.render(React.createElement("div", nil, {
+				Item = { React.createElement("span", { prop = "ok" }) },
+			}))
+			Scheduler.unstable_flushAllWithoutAsserting()
+
+			local cyclic: any = {}
+			cyclic.loop = cyclic
+
+			jestExpect(function()
+				ReactNoop.render(React.createElement("div", nil, {
+					Item = cyclic,
+				}))
+				Scheduler.unstable_flushAllWithoutAsserting()
+			end).toThrow("circular table reference")
+		end
+	)
+
+	it(
+		"throws instead of looping forever when a cycle passes through React.Fragment",
+		function()
+			local children: any = {}
+			children[1] = React.createElement(React.Fragment, nil, children)
+
+			jestExpect(function()
+				ReactNoop.render(React.createElement("div", nil, {
+					Item = children,
+				}))
+				Scheduler.unstable_flushAllWithoutAsserting()
+			end).toThrow("circular table reference")
+		end
+	)
+
+	it(
+		"uses reference identity and does not invoke __eq on distinct nested tables",
+		function()
+			local eqCalled = false
+			local mt = {
+				__eq = function()
+					eqCalled = true
+					return true
+				end,
+			}
+			local inner = setmetatable({
+				React.createElement("span", { prop = "leaf" }),
+			}, mt)
+			local outer = setmetatable({ inner }, mt)
+
+			ReactNoop.render(React.createElement("div", nil, {
+				Item = outer,
+			}))
+			Scheduler.unstable_flushAllWithoutAsserting()
+
+			jestExpect(eqCalled).toBe(false)
+			jestExpect(#ReactNoop.getChildren()[1].children).toBe(1)
+		end
+	)
 end)

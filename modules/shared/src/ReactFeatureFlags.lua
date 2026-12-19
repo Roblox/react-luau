@@ -213,6 +213,6 @@ exports.fixEagerReducerError =
 -- in place, so cached or hoisted elements placed under a different table key
 -- don't retain a stale key and collide with siblings.
 exports.fixStableKeyMutation =
-	SafeFlags.createGetFFlag("ReactFixStableKeyMutation", false)()
+	SafeFlags.createGetFFlag("ReactFixStableKeyMutation2", false)()
 
 return exports
